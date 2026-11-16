@@ -57,6 +57,8 @@ export class SettingsService implements OnModuleInit {
         contactNumber: globalSettings?.contactNumber ?? '9239321112',
         defaultLanguage: globalSettings?.defaultLanguage ?? 'en',
         checkoutDisabled: globalSettings?.checkoutDisabled ?? false,
+        checkoutDisabledMessage: globalSettings?.checkoutDisabledMessage ?? 'We are currently not accepting new orders. Please check back shortly!',
+        deletedMainCategories: globalSettings?.deletedMainCategories ?? [],
         banners: globalSettings?.banners ?? [],
         storeName: globalSettings?.storeName ?? 'FirstMart',
         deliveryTime: globalSettings?.deliveryTime ?? '10-15 mins',
@@ -119,6 +121,14 @@ export class SettingsService implements OnModuleInit {
         settings.checkoutDisabled = false;
         modified = true;
       }
+      if (settings.checkoutDisabledMessage === undefined) {
+        settings.checkoutDisabledMessage = 'We are currently not accepting new orders. Please check back shortly!';
+        modified = true;
+      }
+      if (settings.deletedMainCategories === undefined) {
+        settings.deletedMainCategories = [];
+        modified = true;
+      }
       if (modified) {
         await settings.save();
       }
@@ -155,6 +165,8 @@ export class SettingsService implements OnModuleInit {
     if (data.contactNumber !== undefined) settings.contactNumber = data.contactNumber;
     if (data.defaultLanguage !== undefined) settings.defaultLanguage = data.defaultLanguage;
     if (data.checkoutDisabled !== undefined) settings.checkoutDisabled = data.checkoutDisabled;
+    if (data.checkoutDisabledMessage !== undefined) settings.checkoutDisabledMessage = data.checkoutDisabledMessage;
+    if (data.deletedMainCategories !== undefined) settings.deletedMainCategories = data.deletedMainCategories;
     if (data.banners !== undefined) settings.banners = data.banners;
 
     return settings.save();

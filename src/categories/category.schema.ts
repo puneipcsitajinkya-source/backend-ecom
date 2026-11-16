@@ -23,6 +23,12 @@ export class Category {
   @Prop({ default: true })
   showOnApp: boolean;
 
+  @Prop({ default: 'Grocery & Kitchen', trim: true })
+  mainCategory: string;
+
+  @Prop({ default: '🥦' })
+  mainCategoryIcon: string;
+
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Store', required: false })
   store?: Types.ObjectId;
 }

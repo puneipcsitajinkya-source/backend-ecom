@@ -22,7 +22,7 @@ export class CategoriesController {
   @UseGuards(AuthGuard)
   @Post()
   create(
-    @Body() dto: { name: string; icon?: string; image?: string; images?: string[]; sortOrder?: number; showOnApp?: boolean; store?: string },
+    @Body() dto: { name: string; icon?: string; image?: string; images?: string[]; sortOrder?: number; showOnApp?: boolean; store?: string; mainCategory?: string; mainCategoryIcon?: string },
     @Request() req: any,
   ) {
     const user = req.user;
@@ -32,11 +32,29 @@ export class CategoriesController {
     return this.categoriesService.create(dto);
   }
 
+  @Get('main-categories')
+  getMainCategories(@Query('store') store?: string) {
+    return this.categoriesService.getMainCategories(store);
+  }
+
+  @UseGuards(AuthGuard)
+  @Patch('main-category-icon')
+  async updateMainCategoryIcon(
+    @Body() dto: { mainCategory: string; icon: string; store?: string },
+    @Request() req: any,
+  ) {
+    const user = req.user;
+    if (user.role === 'store_admin') {
+      dto.store = user.store;
+    }
+    return this.categoriesService.updateMainCategoryIcon(dto.mainCategory, dto.icon, dto.store);
+  }
+
   @UseGuards(AuthGuard)
   @Patch(':id')
   async update(
     @Param('id') id: string,
-    @Body() dto: { name?: string; icon?: string; image?: string; images?: string[]; sortOrder?: number; showOnApp?: boolean; store?: string },
+    @Body() dto: { name?: string; icon?: string; image?: string; images?: string[]; sortOrder?: number; showOnApp?: boolean; store?: string; mainCategory?: string; mainCategoryIcon?: string },
     @Request() req: any,
   ) {
     const user = req.user;

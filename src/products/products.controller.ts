@@ -26,8 +26,9 @@ export class ProductsController {
     @Query('search') search?: string,
     @Query('inStock') inStock?: string,
     @Query('store') store?: string,
+    @Query('showOnApp') showOnApp?: string,
   ) {
-    return this.productsService.findAll(category, subcategory, search, inStock === 'true', store);
+    return this.productsService.findAll(category, subcategory, search, inStock === 'true', store, showOnApp === 'true');
   }
 
   @Get('stats')

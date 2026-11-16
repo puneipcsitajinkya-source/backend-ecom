@@ -18,10 +18,14 @@ export class OrderItem {
   price: number;
   quantity: number;
   image?: string;
+  category?: string;
 }
 
 @Schema({ timestamps: true })
 export class Order {
+  createdAt?: Date;
+  updatedAt?: Date;
+
   @Prop({ required: true })
   mobile: string;
 

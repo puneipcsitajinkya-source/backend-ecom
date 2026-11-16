@@ -48,6 +48,25 @@ export class OrdersController {
     return this.ordersService.getStats(store);
   }
 
+  @UseGuards(AuthGuard)
+  @Get('reports/category-sales')
+  getCategorySalesReport(
+    @Request() req: any,
+    @Query('store') store?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+    @Query('status') status?: string,
+  ) {
+    const user = req.user;
+    const targetStore = user.role === 'store_admin' ? user.store : store;
+    return this.ordersService.getCategorySalesReport({
+      store: targetStore,
+      startDate,
+      endDate,
+      status,
+    });
+  }
+
   @UseGuards(OptionalAuthGuard)
   @Get(':id')
   findOne(@Param('id') id: string, @Request() req: any) {

@@ -48,11 +48,42 @@ export class ProductsService implements OnModuleInit {
     }
   }
 
-  async findAll(category?: string, subcategory?: string, search?: string, inStockOnly?: boolean, store?: string): Promise<Product[]> {
+  async findAll(
+    category?: string,
+    subcategory?: string,
+    search?: string,
+    inStockOnly?: boolean,
+    store?: string,
+    showOnApp?: boolean,
+  ): Promise<Product[]> {
     const filter: any = {};
     if (store) {
       filter.store = new Types.ObjectId(store);
     }
+
+    if (showOnApp) {
+      // Find all categories that are hidden (showOnApp === false)
+      const hiddenCategories = await this.categoriesService.findAll(false, false, store);
+      const hiddenNames = hiddenCategories
+        .map(c => c.name?.trim())
+        .filter(Boolean);
+
+      if (hiddenNames.length > 0) {
+        const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const hiddenRegexes = hiddenNames.map(n => new RegExp(`^${escapeRegex(n)}$`, 'i'));
+
+        // If a specific category was requested that is hidden, return empty immediately
+        if (category && category !== 'All') {
+          const isCategoryHidden = hiddenRegexes.some(r => r.test(category.trim()));
+          if (isCategoryHidden) {
+            return [];
+          }
+        }
+
+        filter.category = { $nin: hiddenRegexes };
+      }
+    }
+
     if (category && category !== 'All') {
       filter.category = new RegExp(`^${category.trim()}$`, 'i');
     }
@@ -82,7 +113,7 @@ export class ProductsService implements OnModuleInit {
     if (inStockOnly) {
       filter.inStock = true;
     }
-    return this.productModel.find(filter).sort({ createdAt: -1 }).exec();
+    return this.productModel.find(filter).sort({ createdAt: -1 }).lean().exec() as any;
   }
 
   async findOne(id: string): Promise<Product> {

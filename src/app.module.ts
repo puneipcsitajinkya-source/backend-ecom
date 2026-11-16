@@ -15,6 +15,8 @@ import { UsersModule } from './users/users.module';
 import { AuthModule } from './auth/auth.module';
 
 dotenv.config();
+dotenv.config({ path: join(process.cwd(), 'backend/.env') });
+dotenv.config({ path: join(__dirname, '../.env') });
 
 @Module({
   imports: [

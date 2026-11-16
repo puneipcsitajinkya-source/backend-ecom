@@ -83,6 +83,12 @@ export class Settings {
   @Prop({ default: false })
   checkoutDisabled: boolean;
 
+  @Prop({ default: 'We are currently not accepting new orders. Please check back shortly!' })
+  checkoutDisabledMessage: string;
+
+  @Prop({ type: [String], default: [] })
+  deletedMainCategories: string[];
+
   @Prop({ type: [Object], default: [] })
   banners: {
     title?: string;
