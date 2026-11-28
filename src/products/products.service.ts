@@ -17,15 +17,6 @@ export class ProductsService implements OnModuleInit {
 
   async onModuleInit() {
     try {
-      // Find all distinct categories currently assigned to products
-      const uniqueProductCategories = await this.productModel.distinct('category').exec();
-      for (const catName of uniqueProductCategories) {
-        if (catName && typeof catName === 'string') {
-          await this.categoriesService.ensureCategoryExists(catName);
-        }
-      }
-      console.log('🔄 Synced categories from products database successfully.');
-
       // Self-healing migration for existing products without the images array
       const legacyProducts = await this.productModel.find({
         $or: [
@@ -44,7 +35,7 @@ export class ProductsService implements OnModuleInit {
         console.log('✅ Migrated legacy products successfully.');
       }
     } catch (err) {
-      console.error('❌ Failed to sync categories or migrate products database:', err);
+      console.error('❌ Failed to migrate products database:', err);
     }
   }
 

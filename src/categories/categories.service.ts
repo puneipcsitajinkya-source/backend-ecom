@@ -12,21 +12,6 @@ export class CategoriesService implements OnModuleInit {
   ) { }
 
   async onModuleInit() {
-    const count = await this.categoryModel.countDocuments().exec();
-    if (count === 0) {
-      const defaults = [
-        { name: 'Grocery', icon: '🛒' },
-        { name: 'Clothing', icon: '👕' },
-        { name: 'Vegetables', icon: '🥦' },
-        { name: 'Fruits', icon: '🍎' },
-        { name: 'Leafy Greens', icon: '🥬' },
-        { name: 'Roots & Tubers', icon: '🥔' },
-        { name: 'Herbs', icon: '🌿' },
-        { name: 'General', icon: '📦' },
-      ];
-      await this.categoryModel.insertMany(defaults);
-      console.log('🌱 Default categories seeded successfully!');
-    }
     // Migration: ensure all existing categories have showOnApp field initialized to true
     await this.categoryModel.updateMany({ showOnApp: { $exists: false } }, { $set: { showOnApp: true } }).exec();
 
@@ -212,16 +197,7 @@ export class CategoriesService implements OnModuleInit {
     } else {
       filter.$or = [{ store: null }, { store: { $exists: false } }];
     }
-    let category = await this.categoryModel.findOne(filter).exec();
-    if (!category) {
-      category = new this.categoryModel({
-        name: trimmedName,
-        icon: '🏷️',
-        store: store ? new Types.ObjectId(store) : undefined
-      });
-      await category.save();
-    }
-    return category;
+    return this.categoryModel.findOne(filter).exec();
   }
 
   async findOne(id: string): Promise<Category> {
