@@ -29,6 +29,9 @@ export class Category {
   @Prop({ default: '🥦' })
   mainCategoryIcon: string;
 
+  @Prop({ default: 0 })
+  mainCategorySortOrder: number;
+
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Store', required: false })
   store?: Types.ObjectId;
 }

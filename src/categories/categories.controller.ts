@@ -51,6 +51,32 @@ export class CategoriesController {
   }
 
   @UseGuards(AuthGuard)
+  @Patch('main-category-order')
+  async updateMainCategoryOrder(
+    @Body() dto: { mainCategory: string; sortOrder: number; store?: string },
+    @Request() req: any,
+  ) {
+    const user = req.user;
+    if (user.role === 'store_admin') {
+      dto.store = user.store;
+    }
+    return this.categoriesService.updateMainCategoryOrder(dto.mainCategory, dto.sortOrder, dto.store);
+  }
+
+  @UseGuards(AuthGuard)
+  @Patch('main-categories-reorder')
+  async reorderMainCategories(
+    @Body() dto: { orders: { name: string; sortOrder: number }[]; store?: string },
+    @Request() req: any,
+  ) {
+    const user = req.user;
+    if (user.role === 'store_admin') {
+      dto.store = user.store;
+    }
+    return this.categoriesService.reorderMainCategories(dto.orders, dto.store);
+  }
+
+  @UseGuards(AuthGuard)
   @Patch(':id')
   async update(
     @Param('id') id: string,

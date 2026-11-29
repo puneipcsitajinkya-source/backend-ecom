@@ -90,6 +90,9 @@ export class Settings {
   deletedMainCategories: string[];
 
   @Prop({ type: [Object], default: [] })
+  mainCategoriesOrder: { name: string; sortOrder: number }[];
+
+  @Prop({ type: [Object], default: [] })
   banners: {
     title?: string;
     subtitle?: string;

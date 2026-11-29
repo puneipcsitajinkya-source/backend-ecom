@@ -55,10 +55,10 @@ export class CategoriesService implements OnModuleInit {
       const activeCategories = await this.productModel.distinct('category', productFilter).exec();
       filter.name = { $in: activeCategories };
     }
-    return this.categoryModel.find(filter).sort({ sortOrder: 1, name: 1 }).lean().exec() as any;
+    return this.categoryModel.find(filter).sort({ mainCategorySortOrder: 1, sortOrder: 1, name: 1 }).lean().exec() as any;
   }
 
-  async create(dto: { name: string; icon?: string; image?: string; images?: string[]; sortOrder?: number; showOnApp?: boolean; store?: string; mainCategory?: string; mainCategoryIcon?: string }): Promise<Category> {
+  async create(dto: { name: string; icon?: string; image?: string; images?: string[]; sortOrder?: number; showOnApp?: boolean; store?: string; mainCategory?: string; mainCategoryIcon?: string; mainCategorySortOrder?: number }): Promise<Category> {
     const normalized = { ...dto } as any;
     if (normalized.images && Array.isArray(normalized.images)) {
       normalized.images = normalized.images.filter((img: any) => typeof img === 'string' && img.trim() !== '');
@@ -76,17 +76,20 @@ export class CategoriesService implements OnModuleInit {
     if (normalized.store) {
       normalized.store = new Types.ObjectId(normalized.store);
     }
-    if (!normalized.mainCategoryIcon && normalized.mainCategory) {
+    if (normalized.mainCategory) {
       const existing = await this.categoryModel.findOne({ mainCategory: normalized.mainCategory }).exec();
-      if (existing?.mainCategoryIcon) {
+      if (existing?.mainCategoryIcon && !normalized.mainCategoryIcon) {
         normalized.mainCategoryIcon = existing.mainCategoryIcon;
+      }
+      if (existing?.mainCategorySortOrder !== undefined && normalized.mainCategorySortOrder === undefined) {
+        normalized.mainCategorySortOrder = existing.mainCategorySortOrder;
       }
     }
     const created = new this.categoryModel(normalized);
     return created.save();
   }
 
-  async update(id: string, dto: { name?: string; icon?: string; image?: string; images?: string[]; sortOrder?: number; showOnApp?: boolean; store?: string; mainCategory?: string; mainCategoryIcon?: string }): Promise<Category> {
+  async update(id: string, dto: { name?: string; icon?: string; image?: string; images?: string[]; sortOrder?: number; showOnApp?: boolean; store?: string; mainCategory?: string; mainCategoryIcon?: string; mainCategorySortOrder?: number }): Promise<Category> {
     const normalized = { ...dto } as any;
     if (normalized.images !== undefined || normalized.image !== undefined) {
       if (normalized.images && Array.isArray(normalized.images)) {
@@ -105,6 +108,12 @@ export class CategoriesService implements OnModuleInit {
     }
     if (normalized.store) {
       normalized.store = new Types.ObjectId(normalized.store);
+    }
+    if (normalized.mainCategory && normalized.mainCategorySortOrder === undefined) {
+      const existing = await this.categoryModel.findOne({ mainCategory: normalized.mainCategory }).exec();
+      if (existing?.mainCategorySortOrder !== undefined) {
+        normalized.mainCategorySortOrder = existing.mainCategorySortOrder;
+      }
     }
     const updated = await this.categoryModel
       .findByIdAndUpdate(id, normalized, { new: true, returnDocument: 'after' })
@@ -146,7 +155,7 @@ export class CategoriesService implements OnModuleInit {
     return { success: true, modifiedCount: res.modifiedCount };
   }
 
-  async getMainCategories(store?: string): Promise<{ name: string; icon: string; count: number }[]> {
+  async getMainCategories(store?: string): Promise<{ name: string; icon: string; count: number; sortOrder: number }[]> {
     const filter: any = {};
     if (store && typeof store === 'string' && Types.ObjectId.isValid(store.trim())) {
       filter.$or = [
@@ -164,28 +173,71 @@ export class CategoriesService implements OnModuleInit {
       { name: 'Electronics', icon: 'headphones' },
       { name: 'Gifting & Lifestyle', icon: 'gift' },
     ];
-    const map = new Map<string, { icon: string; count: number }>();
-    defaults.forEach((d) => map.set(d.name, { icon: d.icon, count: 0 }));
+    const map = new Map<string, { icon: string; count: number; sortOrder: number }>();
+    defaults.forEach((d, idx) => map.set(d.name, { icon: d.icon, count: 0, sortOrder: idx + 1 }));
 
     categories.forEach((cat) => {
       const name = (cat.mainCategory || 'Grocery & Kitchen').trim();
       const existing = map.get(name);
+      const catOrder = (cat as any).mainCategorySortOrder;
       if (existing) {
         existing.count += 1;
         if (cat.mainCategoryIcon) existing.icon = cat.mainCategoryIcon;
+        if (catOrder !== undefined && catOrder !== 0) {
+          existing.sortOrder = catOrder;
+        }
       } else {
         map.set(name, {
           icon: cat.mainCategoryIcon || 'basket-shopping',
           count: 1,
+          sortOrder: (catOrder !== undefined && catOrder !== 0) ? catOrder : 99,
         });
       }
     });
 
-    const result: { name: string; icon: string; count: number }[] = [];
+    const result: { name: string; icon: string; count: number; sortOrder: number }[] = [];
     map.forEach((val, name) => {
-      result.push({ name, icon: val.icon, count: val.count });
+      result.push({ name, icon: val.icon, count: val.count, sortOrder: val.sortOrder });
     });
+    result.sort((a, b) => a.sortOrder - b.sortOrder);
     return result;
+  }
+
+  async updateMainCategoryOrder(mainCategory: string, sortOrder: number, store?: string): Promise<{ success: boolean; modifiedCount: number }> {
+    const trimmedCat = (mainCategory || '').trim();
+    if (!trimmedCat) {
+      throw new BadRequestException('mainCategory is required');
+    }
+    const orderNum = Number(sortOrder) || 0;
+
+    const escaped = trimmedCat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const filter: any = { mainCategory: { $regex: new RegExp(`^${escaped}$`, 'i') } };
+    if (store && typeof store === 'string' && Types.ObjectId.isValid(store.trim())) {
+      filter.$or = [
+        { store: new Types.ObjectId(store.trim()) },
+        { store: null },
+        { store: { $exists: false } }
+      ];
+    }
+
+    const res = await this.categoryModel.updateMany(
+      filter,
+      { $set: { mainCategorySortOrder: orderNum } }
+    ).exec();
+
+    return { success: true, modifiedCount: res.modifiedCount };
+  }
+
+  async reorderMainCategories(orders: { name: string; sortOrder: number }[], store?: string): Promise<{ success: boolean }> {
+    if (!Array.isArray(orders)) {
+      throw new BadRequestException('orders array is required');
+    }
+    for (const item of orders) {
+      if (item && item.name) {
+        await this.updateMainCategoryOrder(item.name, item.sortOrder, store);
+      }
+    }
+    return { success: true };
   }
 
   async ensureCategoryExists(name: string, store?: string): Promise<Category | null> {
