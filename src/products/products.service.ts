@@ -116,38 +116,57 @@ export class ProductsService implements OnModuleInit {
   async create(dto: CreateProductDto): Promise<Product> {
     dto = this.normalizeProductInput(dto);
     if (dto.category) {
-      const cat = await this.categoriesService.ensureCategoryExists(dto.category, dto.store);
-      if (cat) {
-        dto.category = cat.name;
+      try {
+        const cat = await this.categoriesService.ensureCategoryExists(dto.category, dto.store);
+        if (cat) {
+          dto.category = cat.name;
+        }
+      } catch (catErr) {
+        console.warn('ensureCategoryExists warning:', catErr);
       }
     }
-    // Resolve subcategory id if provided as name or id
-    if (dto.subcategory) {
-      const subVal = String(dto.subcategory).trim();
-      if (Types.ObjectId.isValid(subVal)) {
-        // store as ObjectId string
-        dto.subcategory = subVal;
-      } else {
-        // try to resolve by name within category
-        const found = await this.subcategoriesService.findByCategory(dto.category || '')
-          .then(list => list.find(s => (s.name || '').toLowerCase() === subVal.toLowerCase()));
-        if (found) dto.subcategory = String(found._id);
+
+    // Resolve subcategory id if provided as name
+    if (dto.subcategory && typeof dto.subcategory === 'string') {
+      try {
+        const subVal = String(dto.subcategory).trim();
+        if (Types.ObjectId.isValid(subVal)) {
+          dto.subcategory = subVal as any;
+        } else {
+          const found = await this.subcategoriesService.findByCategory(dto.category || '')
+            .then(list => list.find(s => (s.name || '').toLowerCase() === subVal.toLowerCase()));
+          if (found && found._id) {
+            dto.subcategory = String(found._id) as any;
+          } else {
+            delete dto.subcategory;
+          }
+        }
+      } catch {
+        delete dto.subcategory;
       }
     }
+
     // Duplicate submission guard (e.g. rapid double-clicks from admin UI within 10 seconds)
     const enName = dto.name?.en ? String(dto.name.en).trim() : '';
     if (enName) {
-      const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const recentDuplicate = await this.productModel.findOne({
-        ...(dto.store ? { store: new Types.ObjectId(dto.store) } : {}),
-        'name.en': new RegExp(`^${escapeRegex(enName)}$`, 'i'),
-        price: dto.price,
-        createdAt: { $gte: new Date(Date.now() - 10000) }
-      }).exec();
+      try {
+        const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const storeFilter = (dto.store && Types.ObjectId.isValid(String(dto.store)))
+          ? { store: new Types.ObjectId(String(dto.store)) }
+          : {};
+        const recentDuplicate = await this.productModel.findOne({
+          ...storeFilter,
+          'name.en': new RegExp(`^${escapeRegex(enName)}$`, 'i'),
+          price: dto.price,
+          createdAt: { $gte: new Date(Date.now() - 10000) }
+        }).exec();
 
-      if (recentDuplicate) {
-        console.warn(`⚠️ Duplicate product creation prevented within 10s window: "${enName}"`);
-        return recentDuplicate;
+        if (recentDuplicate) {
+          console.warn(`⚠️ Duplicate product creation prevented within 10s window: "${enName}"`);
+          return recentDuplicate;
+        }
+      } catch (dupErr) {
+        console.warn('Duplicate check warning:', dupErr);
       }
     }
 
@@ -158,19 +177,31 @@ export class ProductsService implements OnModuleInit {
   async update(id: string, dto: Partial<CreateProductDto>): Promise<Product> {
     dto = this.normalizeProductInput(dto);
     if (dto.category) {
-      const cat = await this.categoriesService.ensureCategoryExists(dto.category, dto.store);
-      if (cat) {
-        dto.category = cat.name;
+      try {
+        const cat = await this.categoriesService.ensureCategoryExists(dto.category, dto.store);
+        if (cat) {
+          dto.category = cat.name;
+        }
+      } catch (catErr) {
+        console.warn('ensureCategoryExists warning in update:', catErr);
       }
     }
-    if (dto.subcategory) {
-      const subVal = String(dto.subcategory).trim();
-      if (Types.ObjectId.isValid(subVal)) {
-        dto.subcategory = subVal;
-      } else {
-        const found = await this.subcategoriesService.findByCategory(dto.category || '')
-          .then(list => list.find(s => (s.name || '').toLowerCase() === subVal.toLowerCase()));
-        if (found) dto.subcategory = String(found._id);
+    if (dto.subcategory && typeof dto.subcategory === 'string') {
+      try {
+        const subVal = String(dto.subcategory).trim();
+        if (Types.ObjectId.isValid(subVal)) {
+          dto.subcategory = subVal as any;
+        } else {
+          const found = await this.subcategoriesService.findByCategory(dto.category || '')
+            .then(list => list.find(s => (s.name || '').toLowerCase() === subVal.toLowerCase()));
+          if (found && found._id) {
+            dto.subcategory = String(found._id) as any;
+          } else {
+            delete dto.subcategory;
+          }
+        }
+      } catch {
+        delete dto.subcategory;
       }
     }
     const updated = await this.productModel
@@ -195,9 +226,9 @@ export class ProductsService implements OnModuleInit {
     }
 
     // Coerce numeric fields
-    if (dto.price != null) dto.price = Number(dto.price);
-    if (dto.mrp != null) dto.mrp = Number(dto.mrp);
-    if (dto.discount != null) dto.discount = Number(dto.discount);
+    if (dto.price != null) dto.price = Number(dto.price) || 0;
+    if (dto.mrp != null) dto.mrp = Number(dto.mrp) || dto.price || 0;
+    if (dto.discount != null) dto.discount = Number(dto.discount) || 0;
 
     // Accept legacy stock/int fields
     if (dto.inStock == null && dto.stock != null) {
@@ -222,7 +253,31 @@ export class ProductsService implements OnModuleInit {
     // Trim category strings
     if (typeof dto.category === 'string') dto.category = dto.category.trim();
 
-    // Subcategory: leave as-is (string id or name) — service will resolve it.
+    // Sanitize subcategory
+    if (dto.subcategory != null) {
+      const subVal = typeof dto.subcategory === 'object' ? (dto.subcategory._id || dto.subcategory.id) : dto.subcategory;
+      const strSub = String(subVal || '').trim();
+      if (!strSub || strSub === 'null' || strSub === 'undefined' || strSub === 'All') {
+        delete dto.subcategory;
+      } else {
+        dto.subcategory = strSub;
+      }
+    } else {
+      delete dto.subcategory;
+    }
+
+    // Sanitize store: ensure valid ObjectId or omit
+    if (dto.store != null) {
+      const storeVal = typeof dto.store === 'object' ? (dto.store._id || dto.store.id) : dto.store;
+      const strStore = String(storeVal || '').trim();
+      if (strStore && Types.ObjectId.isValid(strStore)) {
+        dto.store = new Types.ObjectId(strStore);
+      } else {
+        delete dto.store;
+      }
+    } else {
+      delete dto.store;
+    }
 
     return dto;
   }

@@ -45,8 +45,9 @@ export class ProductsController {
   @Post()
   create(@Body() dto: any, @Request() req: any) {
     const user = req.user;
-    if (user.role === 'store_admin') {
-      dto.store = user.store;
+    if (user?.role === 'store_admin') {
+      const storeVal = user.store?._id ? String(user.store._id) : (user.store ? String(user.store) : '');
+      if (storeVal) dto.store = storeVal;
     }
     return this.productsService.create(dto);
   }
@@ -55,12 +56,13 @@ export class ProductsController {
   @Patch(':id')
   async update(@Param('id') id: string, @Body() dto: any, @Request() req: any) {
     const user = req.user;
-    if (user.role === 'store_admin') {
+    if (user?.role === 'store_admin') {
+      const storeVal = user.store?._id ? String(user.store._id) : (user.store ? String(user.store) : '');
       const product = await this.productsService.findOne(id);
-      if (!product.store || String(product.store) !== String(user.store)) {
+      if (!product.store || String(product.store) !== storeVal) {
         throw new ForbiddenException('You do not have access to this product');
       }
-      dto.store = user.store;
+      if (storeVal) dto.store = storeVal;
     }
     return this.productsService.update(id, dto);
   }
@@ -69,9 +71,10 @@ export class ProductsController {
   @Delete(':id')
   async remove(@Param('id') id: string, @Request() req: any) {
     const user = req.user;
-    if (user.role === 'store_admin') {
+    if (user?.role === 'store_admin') {
+      const storeVal = user.store?._id ? String(user.store._id) : (user.store ? String(user.store) : '');
       const product = await this.productsService.findOne(id);
-      if (!product.store || String(product.store) !== String(user.store)) {
+      if (!product.store || String(product.store) !== storeVal) {
         throw new ForbiddenException('You do not have access to this product');
       }
     }
