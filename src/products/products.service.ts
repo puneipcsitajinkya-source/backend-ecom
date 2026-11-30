@@ -134,6 +134,23 @@ export class ProductsService implements OnModuleInit {
         if (found) dto.subcategory = String(found._id);
       }
     }
+    // Duplicate submission guard (e.g. rapid double-clicks from admin UI within 10 seconds)
+    const enName = dto.name?.en ? String(dto.name.en).trim() : '';
+    if (enName) {
+      const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const recentDuplicate = await this.productModel.findOne({
+        ...(dto.store ? { store: new Types.ObjectId(dto.store) } : {}),
+        'name.en': new RegExp(`^${escapeRegex(enName)}$`, 'i'),
+        price: dto.price,
+        createdAt: { $gte: new Date(Date.now() - 10000) }
+      }).exec();
+
+      if (recentDuplicate) {
+        console.warn(`⚠️ Duplicate product creation prevented within 10s window: "${enName}"`);
+        return recentDuplicate;
+      }
+    }
+
     const created = new this.productModel(dto);
     return created.save();
   }

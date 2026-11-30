@@ -19,6 +19,8 @@ export class OrderItem {
   quantity: number;
   image?: string;
   category?: string;
+  unit?: string;
+  brand?: string;
 }
 
 @Schema({ timestamps: true })

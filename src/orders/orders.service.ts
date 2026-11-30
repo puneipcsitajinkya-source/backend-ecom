@@ -47,6 +47,11 @@ export class OrdersService {
       throw new BadRequestException(msg);
     }
 
+    // Enrich items with category, image, unit, brand from Product catalog if missing
+    if (Array.isArray(orderData.items) && orderData.items.length > 0) {
+      await this.enrichOrderItems([{ items: orderData.items }]);
+    }
+
     const order = new this.orderModel(orderData);
     const savedOrder = await order.save();
     
@@ -60,11 +65,15 @@ export class OrdersService {
 
   async findAll(store?: string): Promise<Order[]> {
     const filter = store ? { store: new Types.ObjectId(store) } : {};
-    return this.orderModel.find(filter).populate('store').sort({ createdAt: -1 }).exec();
+    const orders = await this.orderModel.find(filter).populate('store').sort({ createdAt: -1 }).lean().exec();
+    await this.enrichOrderItems(orders);
+    return orders as any;
   }
 
   async findByCustomer(mobile: string): Promise<Order[]> {
-    return this.orderModel.find({ mobile }).populate('store').sort({ createdAt: -1 }).exec();
+    const orders = await this.orderModel.find({ mobile }).populate('store').sort({ createdAt: -1 }).lean().exec();
+    await this.enrichOrderItems(orders);
+    return orders as any;
   }
 
   async findOne(id: string, store?: string): Promise<Order> {
@@ -72,9 +81,86 @@ export class OrdersService {
     if (store) {
       filter.store = new Types.ObjectId(store);
     }
-    const order = await this.orderModel.findOne(filter).populate('store').exec();
+    const order = await this.orderModel.findOne(filter).populate('store').lean().exec();
     if (!order) throw new NotFoundException('Order not found');
-    return order;
+    await this.enrichOrderItems([order]);
+    return order as any;
+  }
+
+  private async enrichOrderItems(orders: any[]): Promise<any[]> {
+    if (!orders || orders.length === 0) return orders;
+
+    const productIdsToFetch = new Set<string>();
+    const namesToFetch = new Set<string>();
+
+    orders.forEach((order) => {
+      (order.items || []).forEach((item: any) => {
+        if (!item.category || !item.image || !item.unit) {
+          if (item.productId && Types.ObjectId.isValid(String(item.productId))) {
+            productIdsToFetch.add(String(item.productId));
+          } else if (item.name) {
+            namesToFetch.add(String(item.name).trim());
+          }
+        }
+      });
+    });
+
+    if (productIdsToFetch.size === 0 && namesToFetch.size === 0) {
+      return orders;
+    }
+
+    const queryOr: any[] = [];
+    if (productIdsToFetch.size > 0) {
+      queryOr.push({ _id: { $in: Array.from(productIdsToFetch).map((id) => new Types.ObjectId(id)) } });
+    }
+    if (namesToFetch.size > 0) {
+      queryOr.push({ 'name.en': { $in: Array.from(namesToFetch) } });
+      queryOr.push({ 'name.mr': { $in: Array.from(namesToFetch) } });
+    }
+
+    try {
+      const products = await this.productModel
+        .find({ $or: queryOr }, { _id: 1, name: 1, category: 1, image: 1, unit: 1, brand: 1, price: 1 })
+        .lean()
+        .exec();
+
+      const prodById = new Map<string, any>();
+      const prodByName = new Map<string, any>();
+
+      products.forEach((p) => {
+        prodById.set(String(p._id), p);
+        if (p.name?.en) prodByName.set(String(p.name.en).toLowerCase().trim(), p);
+        if (p.name?.mr) prodByName.set(String(p.name.mr).toLowerCase().trim(), p);
+      });
+
+      orders.forEach((order) => {
+        (order.items || []).forEach((item: any) => {
+          let prod = item.productId ? prodById.get(String(item.productId)) : null;
+          if (!prod && item.name) {
+            const raw = String(item.name).toLowerCase().trim();
+            prod = prodByName.get(raw);
+            if (!prod) {
+              const stripped = raw.split('(')[0]?.trim();
+              if (stripped) prod = prodByName.get(stripped);
+            }
+          }
+
+          if (prod) {
+            if (!item.category && prod.category) item.category = prod.category;
+            if (!item.image && prod.image) item.image = prod.image;
+            if (!item.unit && prod.unit) item.unit = prod.unit;
+            if (!item.brand && prod.brand) item.brand = prod.brand;
+          }
+          if (!item.category) {
+            item.category = 'General';
+          }
+        });
+      });
+    } catch (err) {
+      console.warn('Failed to enrich order items from products:', err);
+    }
+
+    return orders;
   }
 
   async updateStatus(id: string, status: OrderStatus, store?: string): Promise<Order> {
