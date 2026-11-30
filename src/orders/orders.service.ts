@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Order, OrderDocument, OrderStatus } from './order.schema';
@@ -11,7 +11,7 @@ import { StoresService } from '../stores/stores.service';
 import { SettingsService } from '../settings/settings.service';
 
 @Injectable()
-export class OrdersService {
+export class OrdersService implements OnModuleInit {
   constructor(
     @InjectModel(Order.name) private readonly orderModel: Model<OrderDocument>,
     @InjectModel(Product.name) private readonly productModel: Model<ProductDocument>,
@@ -21,6 +21,30 @@ export class OrdersService {
     private readonly storesService: StoresService,
     private readonly settingsService: SettingsService,
   ) {}
+
+  async onModuleInit() {
+    try {
+      // Self-healing migration for orders where items are missing category
+      const ordersToMigrate = await this.orderModel.find({
+        $or: [
+          { 'items.category': { $exists: false } },
+          { 'items.category': '' },
+          { 'items.category': null },
+        ]
+      }).exec();
+
+      if (ordersToMigrate.length > 0) {
+        console.log(`🧹 Migrating ${ordersToMigrate.length} orders to populate product categories...`);
+        for (const order of ordersToMigrate) {
+          await this.enrichOrderItems([order]);
+          await this.orderModel.updateOne({ _id: order._id }, { $set: { items: order.items } });
+        }
+        console.log('✅ Order categories self-healing migration completed.');
+      }
+    } catch (err: any) {
+      console.warn('Order migration warning:', err?.message || err);
+    }
+  }
 
   async create(dto: any): Promise<Order> {
     const orderData = { ...dto };
@@ -93,13 +117,22 @@ export class OrdersService {
     const productIdsToFetch = new Set<string>();
     const namesToFetch = new Set<string>();
 
+    const cleanName = (raw: string) => {
+      if (!raw) return '';
+      return String(raw).replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    };
+
     orders.forEach((order) => {
       (order.items || []).forEach((item: any) => {
-        if (!item.category || !item.image || !item.unit) {
+        if (!item.category || item.category === 'General' || !item.image || !item.unit) {
           if (item.productId && Types.ObjectId.isValid(String(item.productId))) {
             productIdsToFetch.add(String(item.productId));
-          } else if (item.name) {
-            namesToFetch.add(String(item.name).trim());
+          }
+          if (item.name) {
+            const raw = String(item.name).trim();
+            namesToFetch.add(raw);
+            const cleaned = cleanName(raw);
+            if (cleaned) namesToFetch.add(cleaned);
           }
         }
       });
@@ -114,13 +147,18 @@ export class OrdersService {
       queryOr.push({ _id: { $in: Array.from(productIdsToFetch).map((id) => new Types.ObjectId(id)) } });
     }
     if (namesToFetch.size > 0) {
-      queryOr.push({ 'name.en': { $in: Array.from(namesToFetch) } });
-      queryOr.push({ 'name.mr': { $in: Array.from(namesToFetch) } });
+      const nameArr = Array.from(namesToFetch);
+      queryOr.push({ 'name.en': { $in: nameArr } });
+      queryOr.push({ 'name.mr': { $in: nameArr } });
+      nameArr.slice(0, 20).forEach((n) => {
+        const escaped = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        queryOr.push({ 'name.en': new RegExp(`^${escaped}$`, 'i') });
+      });
     }
 
     try {
       const products = await this.productModel
-        .find({ $or: queryOr }, { _id: 1, name: 1, category: 1, image: 1, unit: 1, brand: 1, price: 1 })
+        .find({ $or: queryOr }, { _id: 1, name: 1, category: 1, image: 1, images: 1, unit: 1, brand: 1, price: 1 })
         .lean()
         .exec();
 
@@ -129,8 +167,14 @@ export class OrdersService {
 
       products.forEach((p) => {
         prodById.set(String(p._id), p);
-        if (p.name?.en) prodByName.set(String(p.name.en).toLowerCase().trim(), p);
-        if (p.name?.mr) prodByName.set(String(p.name.mr).toLowerCase().trim(), p);
+        if (p.name?.en) {
+          prodByName.set(String(p.name.en).toLowerCase().trim(), p);
+          prodByName.set(cleanName(p.name.en), p);
+        }
+        if (p.name?.mr) {
+          prodByName.set(String(p.name.mr).toLowerCase().trim(), p);
+          prodByName.set(cleanName(p.name.mr), p);
+        }
       });
 
       orders.forEach((order) => {
@@ -138,18 +182,22 @@ export class OrdersService {
           let prod = item.productId ? prodById.get(String(item.productId)) : null;
           if (!prod && item.name) {
             const raw = String(item.name).toLowerCase().trim();
-            prod = prodByName.get(raw);
-            if (!prod) {
-              const stripped = raw.split('(')[0]?.trim();
-              if (stripped) prod = prodByName.get(stripped);
-            }
+            prod = prodByName.get(raw) || prodByName.get(cleanName(raw));
           }
 
           if (prod) {
-            if (!item.category && prod.category) item.category = prod.category;
-            if (!item.image && prod.image) item.image = prod.image;
-            if (!item.unit && prod.unit) item.unit = prod.unit;
-            if (!item.brand && prod.brand) item.brand = prod.brand;
+            if ((!item.category || item.category === 'General') && prod.category) {
+              item.category = prod.category;
+            }
+            if (!item.image && (prod.image || prod.images?.[0])) {
+              item.image = prod.image || prod.images?.[0];
+            }
+            if (!item.unit && prod.unit) {
+              item.unit = prod.unit;
+            }
+            if (!item.brand && prod.brand) {
+              item.brand = prod.brand;
+            }
           }
           if (!item.category) {
             item.category = 'General';
