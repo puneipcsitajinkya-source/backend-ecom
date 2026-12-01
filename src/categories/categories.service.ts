@@ -243,7 +243,8 @@ export class CategoriesService implements OnModuleInit {
   async ensureCategoryExists(name: string, store?: any): Promise<Category | null> {
     const trimmedName = (name || '').trim();
     if (!trimmedName) return null;
-    const filter: any = { name: { $regex: new RegExp(`^${trimmedName}$`, 'i') } };
+    const escapedName = trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const filter: any = { name: { $regex: new RegExp(`^${escapedName}$`, 'i') } };
     const strStore = store?._id ? String(store._id) : (store ? String(store) : '');
     if (strStore && Types.ObjectId.isValid(strStore)) {
       filter.store = new Types.ObjectId(strStore);

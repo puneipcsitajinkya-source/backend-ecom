@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Product, ProductDocument } from './product.schema';
@@ -170,8 +170,23 @@ export class ProductsService implements OnModuleInit {
       }
     }
 
-    const created = new this.productModel(dto);
-    return created.save();
+    if (!dto.name?.en || !String(dto.name.en).trim()) {
+      throw new BadRequestException('Product name is required');
+    }
+    if (dto.price == null || isNaN(Number(dto.price))) {
+      throw new BadRequestException('Valid product price is required');
+    }
+
+    try {
+      const created = new this.productModel(dto);
+      return await created.save();
+    } catch (err: any) {
+      console.error('❌ Failed to save product:', err);
+      if (err?.name === 'ValidationError' || err?.name === 'CastError') {
+        throw new BadRequestException(err.message);
+      }
+      throw err;
+    }
   }
 
   async update(id: string, dto: Partial<CreateProductDto>): Promise<Product> {
@@ -204,11 +219,19 @@ export class ProductsService implements OnModuleInit {
         delete dto.subcategory;
       }
     }
-    const updated = await this.productModel
-      .findByIdAndUpdate(id, dto, { new: true, returnDocument: 'after' })
-      .exec();
-    if (!updated) throw new NotFoundException('Product not found');
-    return updated;
+    try {
+      const updated = await this.productModel
+        .findByIdAndUpdate(id, dto, { new: true, returnDocument: 'after' })
+        .exec();
+      if (!updated) throw new NotFoundException('Product not found');
+      return updated;
+    } catch (err: any) {
+      console.error('❌ Failed to update product:', err);
+      if (err?.name === 'ValidationError' || err?.name === 'CastError') {
+        throw new BadRequestException(err.message);
+      }
+      throw err;
+    }
   }
 
   // Normalize incoming product payloads to match CreateProductDto shape
@@ -216,11 +239,26 @@ export class ProductsService implements OnModuleInit {
     if (!input || typeof input !== 'object') return input;
     const dto: any = { ...input };
 
-    // Normalize name: accept string, {en,mr} or nameEn/nameMr
+    // Normalize name: accept string, {en,mr} or nameEn/nameMr, and ensure neither en nor mr is empty
     if (typeof dto.name === 'string') {
-      dto.name = { en: dto.name, mr: dto.name };
-    } else if (!dto.name && (dto.nameEn || dto.nameMr)) {
-      dto.name = { en: dto.nameEn || dto.nameMr || '', mr: dto.nameMr || dto.nameEn || '' };
+      const trimmed = dto.name.trim();
+      dto.name = { en: trimmed, mr: trimmed };
+    } else if (dto.name && typeof dto.name === 'object') {
+      const en = String(dto.name.en ?? dto.nameEn ?? '').trim();
+      const mr = String(dto.name.mr ?? dto.nameMr ?? '').trim();
+      dto.name = {
+        en: en || mr,
+        mr: mr || en,
+      };
+      delete dto.nameEn;
+      delete dto.nameMr;
+    } else if (dto.nameEn || dto.nameMr) {
+      const en = String(dto.nameEn ?? '').trim();
+      const mr = String(dto.nameMr ?? '').trim();
+      dto.name = {
+        en: en || mr,
+        mr: mr || en,
+      };
       delete dto.nameEn;
       delete dto.nameMr;
     }
