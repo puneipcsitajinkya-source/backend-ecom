@@ -13,7 +13,7 @@ export class ProductsService implements OnModuleInit {
     @InjectModel(Product.name) private productModel: Model<ProductDocument>,
     private readonly categoriesService: CategoriesService,
     private readonly subcategoriesService: SubcategoriesService,
-  ) {}
+  ) { }
 
   async onModuleInit() {
     try {
@@ -53,6 +53,9 @@ export class ProductsService implements OnModuleInit {
     }
 
     if (showOnApp) {
+      // Hide out-of-stock products from the customer app
+      filter.inStock = { $ne: false };
+
       // Find all categories that are hidden (showOnApp === false)
       const hiddenCategories = await this.categoriesService.findAll(false, false, store);
       const hiddenNames = hiddenCategories
@@ -190,7 +193,7 @@ export class ProductsService implements OnModuleInit {
   }
 
   async update(id: string, dto: Partial<CreateProductDto>): Promise<Product> {
-    dto = this.normalizeProductInput(dto);
+    dto = this.normalizeProductInput(dto, true);
     if (dto.category) {
       try {
         const cat = await this.categoriesService.ensureCategoryExists(dto.category, dto.store);
@@ -235,7 +238,7 @@ export class ProductsService implements OnModuleInit {
   }
 
   // Normalize incoming product payloads to match CreateProductDto shape
-  private normalizeProductInput(input: any): any {
+  private normalizeProductInput(input: any, isUpdate = false): any {
     if (!input || typeof input !== 'object') return input;
     const dto: any = { ...input };
 
@@ -268,66 +271,70 @@ export class ProductsService implements OnModuleInit {
     if (dto.mrp != null) dto.mrp = Number(dto.mrp) || dto.price || 0;
     if (dto.discount != null) dto.discount = Number(dto.discount) || 0;
 
-    // Accept legacy stock/int fields
-    if (dto.inStock == null && dto.stock != null) {
-      dto.inStock = Number(dto.stock) > 0;
-    }
-
-    // Normalize image and images array
-    if (dto.images && Array.isArray(dto.images)) {
-      dto.images = dto.images.filter((img: any) => typeof img === 'string' && img.trim() !== '');
-      if (!dto.image && dto.images.length > 0) {
-        dto.image = dto.images[0];
+      // Coerce boolean inStock (handle string 'true'/'false') and legacy stock/int fields
+      if (typeof dto.inStock === 'string') {
+        dto.inStock = dto.inStock.trim().toLowerCase() === 'true';
+      } else if (dto.inStock == null && dto.stock != null) {
+        dto.inStock = Number(dto.stock) > 0;
       }
-    } else if (dto.image && typeof dto.image === 'string') {
-      dto.images = [dto.image];
-    } else if (Array.isArray(dto.image) && dto.image.length > 0) {
-      dto.images = dto.image.filter((img: any) => typeof img === 'string' && img.trim() !== '');
-      dto.image = dto.images[0] || '';
-    } else {
-      dto.images = [];
-    }
 
-    // Trim category strings
-    if (typeof dto.category === 'string') dto.category = dto.category.trim();
+          // Normalize image and images array (only on create or if image fields are provided)
+          if (!isUpdate || dto.images !== undefined || dto.image !== undefined) {
+            if (dto.images && Array.isArray(dto.images)) {
+              dto.images = dto.images.filter((img: any) => typeof img === 'string' && img.trim() !== '');
+              if (!dto.image && dto.images.length > 0) {
+                dto.image = dto.images[0];
+              }
+            } else if (dto.image && typeof dto.image === 'string') {
+              dto.images = [dto.image];
+            } else if (Array.isArray(dto.image) && dto.image.length > 0) {
+              dto.images = dto.image.filter((img: any) => typeof img === 'string' && img.trim() !== '');
+              dto.image = dto.images[0] || '';
+            } else if (!isUpdate) {
+              dto.images = [];
+            }
+          }
 
-    // Sanitize subcategory
-    if (dto.subcategory != null) {
-      const subVal = typeof dto.subcategory === 'object' ? (dto.subcategory._id || dto.subcategory.id) : dto.subcategory;
-      const strSub = String(subVal || '').trim();
-      if (!strSub || strSub === 'null' || strSub === 'undefined' || strSub === 'All') {
-        delete dto.subcategory;
-      } else {
-        dto.subcategory = strSub;
+          // Trim category strings
+          if (typeof dto.category === 'string') dto.category = dto.category.trim();
+
+          // Sanitize subcategory
+          if (dto.subcategory != null) {
+            const subVal = typeof dto.subcategory === 'object' ? (dto.subcategory._id || dto.subcategory.id) : dto.subcategory;
+            const strSub = String(subVal || '').trim();
+            if (!strSub || strSub === 'null' || strSub === 'undefined' || strSub === 'All') {
+              delete dto.subcategory;
+            } else {
+              dto.subcategory = strSub;
+            }
+          } else {
+            delete dto.subcategory;
+          }
+
+          // Sanitize store: ensure valid ObjectId or omit
+          if (dto.store != null) {
+            const storeVal = typeof dto.store === 'object' ? (dto.store._id || dto.store.id) : dto.store;
+            const strStore = String(storeVal || '').trim();
+            if (strStore && Types.ObjectId.isValid(strStore)) {
+              dto.store = new Types.ObjectId(strStore);
+            } else {
+              delete dto.store;
+            }
+          } else {
+            delete dto.store;
+          }
+
+          return dto;
+        }
+
+  async remove(id: string): Promise < void> {
+          const res = await this.productModel.findByIdAndDelete(id).exec();
+          if(!res) throw new NotFoundException('Product not found');
+        }
+
+  async getStats(store ?: string): Promise < { total: number } > {
+          const filter: any = store ? { store: new Types.ObjectId(store) } : {};
+          const total = await this.productModel.countDocuments(filter).exec();
+          return { total };
+        }
       }
-    } else {
-      delete dto.subcategory;
-    }
-
-    // Sanitize store: ensure valid ObjectId or omit
-    if (dto.store != null) {
-      const storeVal = typeof dto.store === 'object' ? (dto.store._id || dto.store.id) : dto.store;
-      const strStore = String(storeVal || '').trim();
-      if (strStore && Types.ObjectId.isValid(strStore)) {
-        dto.store = new Types.ObjectId(strStore);
-      } else {
-        delete dto.store;
-      }
-    } else {
-      delete dto.store;
-    }
-
-    return dto;
-  }
-
-  async remove(id: string): Promise<void> {
-    const res = await this.productModel.findByIdAndDelete(id).exec();
-    if (!res) throw new NotFoundException('Product not found');
-  }
-
-  async getStats(store?: string): Promise<{ total: number }> {
-    const filter: any = store ? { store: new Types.ObjectId(store) } : {};
-    const total = await this.productModel.countDocuments(filter).exec();
-    return { total };
-  }
-}
